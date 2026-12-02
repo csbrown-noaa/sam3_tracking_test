@@ -103,7 +103,6 @@ def generate_kwcoco_manifest(
     text: str, 
     output: str, 
     conf: float = 0.05, 
-    max_obs_in_memory: int = 30,
     imgsz: int = 1024,
     vid_stride: int = 1,
     quantize: int = 16,
@@ -129,11 +128,11 @@ def generate_kwcoco_manifest(
         "save": save
     }
     
-    predictor = SAM3VideoSemanticPredictor(overrides=overrides)
-    
-    # --- THE BACK DOOR INJECTION ---
-    # Bypasses the strict YOLO validator by safely extending the parsed namespace
-    predictor.args.max_obs_in_memory = max_obs_in_memory
+    # Align upstream detection gating with --conf so scores below 0.5 are not dropped
+    predictor = SAM3VideoSemanticPredictor(
+        overrides=overrides,
+        score_threshold_detection=conf
+    )
     
     # Assemble run metadata to embed in the exported KWCoco JSON
     run_metadata = {
@@ -143,17 +142,16 @@ def generate_kwcoco_manifest(
         "text": text,
         "model": overrides["model"],
         "conf": conf,
+        "score_threshold_detection": conf,
         "iou": iou,
         "imgsz": imgsz,
         "vid_stride": vid_stride,
         "quantize": quantize,
         "retina_masks": retina_masks,
-        "max_obs_in_memory": max_obs_in_memory,
         "save": save,
     }
     
-    print(f"Propagating masks natively through the video stream (stream=True)...")
-    print(f"-> [Verification] Internal max_obs_in_memory securely set to: {getattr(predictor.args, 'max_obs_in_memory', 'FAILED')}")
+    print("Propagating masks natively through the video stream (stream=True)...")
     
     # 1. Stream and Track (This loop replaces the Meta predictor)
     # The stream=True argument guarantees frames are processed and discarded one-by-one
@@ -179,8 +177,7 @@ if __name__ == "__main__":
     parser.add_argument("--text", type=str, required=True, help="Text prompt for the object to track (Ultralytics 'text').")
     parser.add_argument("--output", type=str, default="tracking_output.kwcoco.json", help="Path for the output KWCoco JSON file.")
     
-    parser.add_argument("--conf", type=float, default=0.05, help="Confidence threshold for presence (0.0 to 1.0).")
-    parser.add_argument("--max-obs-in-memory", type=int, default=30, help="Maximum number of past frames to keep in the memory bank (prevents OOM).")
+    parser.add_argument("--conf", type=float, default=0.05, help="Confidence threshold for presence and upstream detection gating (0.0 to 1.0).")
     parser.add_argument("--imgsz", type=int, default=1024, help="Inference resolution. Higher means better accuracy but more VRAM usage.")
     parser.add_argument("--vid-stride", type=int, default=1, help="Frame stride. 2 means skip every other frame.")
     parser.add_argument("--quantize", type=int, default=16, help="Quantization level. 16 means FP16 half-precision, 8 means INT8, use None/32 for standard FP32.")
@@ -195,7 +192,6 @@ if __name__ == "__main__":
         text=args.text,
         output=args.output,
         conf=args.conf,
-        max_obs_in_memory=args.max_obs_in_memory,
         imgsz=args.imgsz,
         vid_stride=args.vid_stride,
         quantize=args.quantize,
